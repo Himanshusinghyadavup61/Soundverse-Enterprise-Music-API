@@ -1,0 +1,20 @@
+{
+  "name": "soundverse-enterprise-api",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/api && npm run build --workspace=apps/web",
+    "dev:api": "npm run dev --workspace=apps/api",
+    "dev:worker": "npm run dev:worker --workspace=apps/api",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "migrate": "npm run migrate --workspace=apps/api",
+    "demo:local": "npm run demo:local --workspace=apps/api",
+    "test": "npm test --workspace=apps/api",
+    "test:unit": "npm run test:unit --workspace=apps/api",
+    "test:integration": "npm run test:integration --workspace=apps/api"
+  }
+}

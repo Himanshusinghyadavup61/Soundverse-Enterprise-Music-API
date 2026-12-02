@@ -1,0 +1,321 @@
+openapi: 3.1.0
+info:
+  title: Soundverse Enterprise Music Generation API
+  version: 1.0.0
+  description: >
+    Self-serve enterprise API for asynchronous AI music generation with strict
+    multi-tenant isolation, concurrency-safe plan limits, append-only usage
+    metering, idempotent retries, and signed webhooks.
+servers:
+  - url: http://localhost:3000
+    description: Local development server
+security:
+  - BearerAuth: []
+paths:
+  /v1/generations:
+    post:
+      summary: Start an async music generation job
+      operationId: createGeneration
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+          description: Optional client-supplied key to safely deduplicate retries for 24 hours.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGenerationRequest'
+      responses:
+        '202':
+          description: Job queued
+          headers:
+            X-RateLimit-Limit-Hour: { schema: { type: integer } }
+            X-RateLimit-Remaining-Hour: { schema: { type: integer } }
+            X-RateLimit-Reset-Hour: { schema: { type: integer } }
+            X-RateLimit-Limit-Day: { schema: { type: integer } }
+            X-RateLimit-Remaining-Day: { schema: { type: integer } }
+            X-RateLimit-Reset-Day: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationJob'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '402':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+    get:
+      summary: List generation jobs
+      operationId: listGenerations
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [queued, running, succeeded, failed, canceled]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Paginated list of jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GenerationJob'
+                  pagination:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      limit: { type: integer }
+                      offset: { type: integer }
+                      has_more: { type: boolean }
+  /v1/generations/{id}:
+    get:
+      summary: Get generation job status and output
+      operationId: getGeneration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Job details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationJob'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/generations/{id}/cancel:
+    post:
+      summary: Cancel a queued or running generation job
+      operationId: cancelGeneration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Job canceled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationJob'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/usage:
+    get:
+      summary: Get current billing period usage and limits
+      operationId: getUsage
+      responses:
+        '200':
+          description: Usage summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageSummary'
+  /v1/webhook_endpoints:
+    post:
+      summary: Register a webhook endpoint
+      operationId: createWebhookEndpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+                events:
+                  type: array
+                  items:
+                    type: string
+                    enum: [generation.succeeded, generation.failed, generation.canceled]
+      responses:
+        '201':
+          description: Endpoint created (includes signing secret shown once)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/WebhookEndpoint'
+                  - type: object
+                    properties:
+                      secret: { type: string }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+    get:
+      summary: List registered webhook endpoints
+      operationId: listWebhookEndpoints
+      responses:
+        '200':
+          description: List of endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookEndpoint'
+  /v1/webhook_endpoints/{id}:
+    delete:
+      summary: Delete a webhook endpoint
+      operationId: deleteWebhookEndpoint
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Endpoint deleted
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: sv_live_... or sv_test_...
+  responses:
+    ErrorResponse:
+      description: Standard Soundverse API error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    CreateGenerationRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          example: uplifting acoustic pop for a travel vlog, warm guitars
+        duration_sec:
+          type: integer
+          minimum: 1
+          maximum: 300
+          default: 30
+        license:
+          type: string
+          enum: [royalty_free, sync, full_ownership]
+          default: royalty_free
+        instrumental:
+          type: boolean
+          default: true
+        metadata:
+          type: object
+          additionalProperties: true
+    GenerationJob:
+      type: object
+      properties:
+        id: { type: string, example: gen_01J9ZK3 }
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, canceled]
+        mode:
+          type: string
+          enum: [live, test]
+        prompt: { type: string }
+        duration_sec: { type: integer }
+        license:
+          type: string
+          enum: [royalty_free, sync, full_ownership]
+        instrumental: { type: boolean }
+        credits_charged: { type: integer }
+        model: { type: string, nullable: true }
+        metadata: { type: object, additionalProperties: true }
+        output:
+          type: object
+          properties:
+            audio_url: { type: string, format: uri }
+            expires_at: { type: string, format: date-time }
+            duration_sec: { type: number }
+            format: { type: string, enum: [mp3, wav] }
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+    UsageSummary:
+      type: object
+      properties:
+        account_id: { type: string }
+        plan: { type: string, enum: [sandbox, starter, growth] }
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+        monthly_allowance: { type: integer }
+        credits_used: { type: integer }
+        credits_remaining: { type: integer }
+        overage_credits: { type: integer }
+        beyond_allowance: { type: string, enum: [none, hard_stop, overage] }
+        parallel_limit: { type: integer }
+        active_generations: { type: integer }
+        rate_limits:
+          type: object
+          properties:
+            requests_per_hour: { type: integer }
+            requests_per_day: { type: integer }
+            hour_remaining: { type: integer }
+            day_remaining: { type: integer }
+    WebhookEndpoint:
+      type: object
+      properties:
+        id: { type: string }
+        url: { type: string, format: uri }
+        events:
+          type: array
+          items: { type: string }
+        active: { type: boolean }
+        created_at: { type: string, format: date-time }
+    ApiError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            type: { type: string }
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
